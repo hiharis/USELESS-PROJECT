@@ -1,20 +1,19 @@
 package com.example.ui.components
 
-import android.graphics.Bitmap
-import android.graphics.Matrix
 import androidx.activity.compose.BackHandler
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.ImageCaptureException
-import androidx.camera.core.ImageProxy
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,22 +22,24 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,17 +56,27 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.data.FaceMeasureAnalyzer
+import com.example.data.FaceMeasurements
+import com.example.data.ScanMode
 import com.example.ui.theme.LocalMoodPalette
-import java.io.ByteArrayOutputStream
-import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import java.util.concurrent.Executors
+
+private const val COLLECT_DURATION_MS = 2_000L
+private const val NO_FACE_TIMEOUT_MS = 6_000L
+private const val TICK_MS = 50L
+private val FaceLockedGreen = Color(0xFF4CE0A8)
 
 /**
- * Full-screen in-app front camera preview built with CameraX.
- * Captures one photo, rotates it upright, resizes it to ~720 px wide, and returns JPEG bytes.
+ * Full-screen front-camera analyzer using CameraX + bundled ML Kit Face Detection.
+ * Collects 2 seconds of valid face frames, averages their normalized measurements,
+ * and sends the result to Python mood.py (calibrate or detect).
  */
 @Composable
 fun CameraScannerView(
-    onPhotoCaptured: (ByteArray) -> Unit,
+    mode: ScanMode,
+    onMeasurementsCaptured: (FaceMeasurements, Int) -> Unit,
     onClose: () -> Unit,
     onCameraError: (String) -> Unit,
 ) {
@@ -73,56 +84,121 @@ fun CameraScannerView(
     val lifecycleOwner = LocalLifecycleOwner.current
     val palette = LocalMoodPalette.current
     val cameraOpenError = stringResource(R.string.camera_open_error)
+    val noFaceMessage = stringResource(R.string.no_face_found)
 
-    val imageCapture = remember {
-        ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .build()
-    }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
-    var isCapturing by remember { mutableStateOf(false) }
+    val collectedFrames = remember { mutableStateListOf<FaceMeasurements>() }
+    var frameCount by remember { mutableIntStateOf(0) }
+    var faceCurrentlyVisible by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var finished by remember { mutableStateOf(false) }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = tween(durationMillis = 80),
+        label = "scanProgress",
+    )
 
-    // Pressing the system Back button returns cleanly to the main screen
+    val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
+    val mainExecutor = remember { ContextCompat.getMainExecutor(context) }
+
+    val analyzer = remember {
+        FaceMeasureAnalyzer { measurement ->
+            mainExecutor.execute {
+                if (finished) return@execute
+                faceCurrentlyVisible = measurement != null
+                if (measurement != null) {
+                    collectedFrames.add(measurement)
+                    frameCount = collectedFrames.size
+                }
+            }
+        }
+    }
+
     BackHandler { onClose() }
 
-    // Bind front camera preview & capture use cases to the lifecycle
+    // 2-second collection timer (starts once the first face frame arrives; times out if none found)
+    LaunchedEffect(Unit) {
+        val openedAt = System.currentTimeMillis()
+        var firstFaceAt: Long? = null
+
+        while (!finished) {
+            val now = System.currentTimeMillis()
+            if (collectedFrames.isNotEmpty()) {
+                val start = firstFaceAt ?: now.also { firstFaceAt = it }
+                val elapsed = now - start
+                progress = (elapsed.toFloat() / COLLECT_DURATION_MS).coerceIn(0f, 1f)
+                if (elapsed >= COLLECT_DURATION_MS) {
+                    finished = true
+                    val snapshot = collectedFrames.toList()
+                    val averaged = FaceMeasurements.averageOf(snapshot)
+                    onMeasurementsCaptured(averaged, snapshot.size)
+                    return@LaunchedEffect
+                }
+            } else if (now - openedAt >= NO_FACE_TIMEOUT_MS) {
+                finished = true
+                onCameraError(noFaceMessage)
+                return@LaunchedEffect
+            }
+            delay(TICK_MS)
+        }
+    }
+
+    // Bind CameraX Preview + ImageAnalysis (front camera)
     DisposableEffect(lifecycleOwner, previewView) {
         val currentPreview = previewView ?: return@DisposableEffect onDispose {}
         val providerFuture = ProcessCameraProvider.getInstance(context)
-        val executor = ContextCompat.getMainExecutor(context)
         var boundProvider: ProcessCameraProvider? = null
 
         providerFuture.addListener({
             runCatching {
                 val cameraProvider = providerFuture.get()
                 boundProvider = cameraProvider
+
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = currentPreview.surfaceProvider
                 }
+                val analysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                    .also {
+                        it.setAnalyzer(analyzerExecutor, analyzer)
+                    }
+
                 cameraProvider.unbindAll()
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_FRONT_CAMERA,
                     preview,
-                    imageCapture,
+                    analysis,
                 )
-            }.onFailure {
-                onCameraError(cameraOpenError)
-                onClose()
+            }.onFailure { error ->
+                if (!finished) {
+                    finished = true
+                    onCameraError(error.localizedMessage ?: cameraOpenError)
+                }
             }
-        }, executor)
+        }, mainExecutor)
 
         onDispose {
             boundProvider?.unbindAll()
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            finished = true
+            analyzer.close()
+            analyzerExecutor.shutdown()
+        }
+    }
+
+    val ovalColor = if (faceCurrentlyVisible) FaceLockedGreen else palette.primary.copy(alpha = 0.8f)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        // Live CameraX preview surface
         AndroidView(
             factory = { ctx ->
                 PreviewView(ctx).apply {
@@ -134,150 +210,123 @@ fun CameraScannerView(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Subtle oval guide ring to help frame the face
+        // Face guide oval (turns green when ML Kit sees a face with contours)
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
                 .size(width = 250.dp, height = 320.dp)
                 .border(
-                    width = 2.5.dp,
-                    color = palette.primary.copy(alpha = 0.85f),
+                    width = 3.dp,
+                    color = ovalColor,
                     shape = RoundedCornerShape(140.dp),
                 ),
         )
 
-        // Top close button
-        IconButton(
-            onClick = onClose,
+        // Top bar: Close button + Mode badge
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
+                .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(16.dp)
-                .align(Alignment.TopStart)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.52f))
-                .testTag("close_camera_button"),
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .align(Alignment.TopCenter),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = stringResource(R.string.close_camera),
-                tint = Color.White,
-            )
+            IconButton(
+                onClick = {
+                    finished = true
+                    onClose()
+                },
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .testTag("close_camera_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.close_camera),
+                    tint = Color.White,
+                )
+            }
+
+            Surface(
+                color = Color.Black.copy(alpha = 0.62f),
+                shape = CircleShape,
+                modifier = Modifier.border(1.dp, palette.primary.copy(alpha = 0.55f), CircleShape),
+            ) {
+                Text(
+                    text = if (mode == ScanMode.CALIBRATE) "NEUTRAL CALIBRATION" else "2s MOOD SCAN",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.primary,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            }
+
+            Spacer(Modifier.width(48.dp))
         }
 
-        // Bottom hint and Capture button
+        // Bottom live status + progress bar
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 28.dp, vertical = 28.dp),
+                .padding(horizontal = 24.dp, vertical = 28.dp),
         ) {
             Surface(
-                color = Color.Black.copy(alpha = 0.58f),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = stringResource(R.string.camera_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-
-            Button(
-                onClick = {
-                    if (isCapturing) return@Button
-                    isCapturing = true
-                    imageCapture.takePicture(
-                        ContextCompat.getMainExecutor(context),
-                        object : ImageCapture.OnImageCapturedCallback() {
-                            override fun onCaptureSuccess(image: ImageProxy) {
-                                val jpegBytes = imageProxyToUprightJpeg(image, targetWidth = 720)
-                                image.close()
-                                isCapturing = false
-                                if (jpegBytes != null) {
-                                    onPhotoCaptured(jpegBytes)
-                                } else {
-                                    onCameraError("Could not process captured photo. Please try again.")
-                                }
-                            }
-
-                            override fun onError(exception: ImageCaptureException) {
-                                isCapturing = false
-                                onCameraError(exception.localizedMessage ?: "Failed to capture photo.")
-                            }
-                        },
-                    )
-                },
-                enabled = !isCapturing,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.primary,
-                    contentColor = palette.onPrimary,
-                ),
-                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(22.dp),
                 modifier = Modifier
-                    .height(60.dp)
-                    .fillMaxWidth(0.75f)
-                    .testTag("capture_photo_button"),
+                    .fillMaxWidth()
+                    .border(1.dp, ovalColor.copy(alpha = 0.4f), RoundedCornerShape(22.dp)),
             ) {
-                if (isCapturing) {
-                    CircularProgressIndicator(
-                        color = palette.onPrimary,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(22.dp),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.CameraAlt,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.size(10.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(ovalColor),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (frameCount == 0) {
+                                stringResource(R.string.camera_no_face_yet)
+                            } else {
+                                stringResource(R.string.camera_face_locked, frameCount)
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = stringResource(R.string.capture_photo),
-                        style = MaterialTheme.typography.titleMedium,
+                        text = if (mode == ScanMode.CALIBRATE) {
+                            stringResource(R.string.camera_calibrate_hint)
+                        } else {
+                            stringResource(R.string.camera_scan_hint)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.8f),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        color = ovalColor,
+                        trackColor = Color.White.copy(alpha = 0.18f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape),
                     )
                 }
             }
         }
     }
-}
-
-/**
- * Converts a CameraX ImageProxy to an upright Bitmap, resizes it to roughly 720 px wide,
- * and compresses it to JPEG bytes ready to upload to /detect.
- */
-private fun imageProxyToUprightJpeg(image: ImageProxy, targetWidth: Int): ByteArray? {
-    return runCatching {
-        val rawBitmap = image.toBitmap()
-        val rotation = image.imageInfo.rotationDegrees.toFloat()
-
-        // Rotate upright if the camera sensor delivered a rotated frame
-        val uprightBitmap = if (rotation != 0f) {
-            val matrix = Matrix().apply { postRotate(rotation) }
-            Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
-                .also { if (it !== rawBitmap) rawBitmap.recycle() }
-        } else {
-            rawBitmap
-        }
-
-        // Resize proportionally to targetWidth (around 720 px wide) so uploads stay fast
-        val finalBitmap = if (uprightBitmap.width > targetWidth) {
-            val ratio = targetWidth.toFloat() / uprightBitmap.width.toFloat()
-            val targetHeight = (uprightBitmap.height * ratio).roundToInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(uprightBitmap, targetWidth, targetHeight, true)
-                .also { if (it !== uprightBitmap) uprightBitmap.recycle() }
-        } else {
-            uprightBitmap
-        }
-
-        ByteArrayOutputStream().use { out ->
-            finalBitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
-            finalBitmap.recycle()
-            out.toByteArray()
-        }
-    }.getOrNull()
 }

@@ -4,9 +4,12 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.ApiResult
+import com.example.data.DebugSnapshot
+import com.example.data.FaceMeasurements
 import com.example.data.Mood
-import com.example.data.MoodMusicRepository
+import com.example.data.PythonMoodEngine
+import com.example.data.PythonResult
+import com.example.data.ScanMode
 import com.example.data.Song
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,133 +18,182 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Everything shown on the main MoodTunes screen.
+ * UI state for the single MoodTunes screen.
  */
 data class MoodTunesUiState(
-    val serverUrl: String = MoodTuneViewModel.DEFAULT_SERVER_URL,
     val currentMood: Mood = Mood.NEUTRAL,
+    val isCalibrated: Boolean = false,
     val hasDetectedOnce: Boolean = false,
-    val detectedEmotion: String? = null,
     val songs: List<Song> = emptyList(),
     val isLoading: Boolean = false,
+    val statusText: String? = null,
     val errorMessage: String? = null,
-    val showCamera: Boolean = false,
-    val showSettingsDialog: Boolean = false,
+    val activeScanMode: ScanMode? = null,
+    val isDebugEnabled: Boolean = false,
+    val debugSnapshot: DebugSnapshot? = null,
+    val infoBanner: String? = null,
 )
 
 /**
- * Holds app state and calls the Python server via MoodMusicRepository.
- * Uses SharedPreferences (no database) just to remember the server address.
+ * Connects CameraX/ML Kit measurements and UI controls to Python mood.py via Chaquopy.
+ * No mood rules or song lists are hardcoded in Kotlin.
  */
 class MoodTuneViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val repository = MoodMusicRepository()
+    private val pythonEngine = PythonMoodEngine(application.applicationContext)
 
-    private val _uiState = MutableStateFlow(
-        MoodTunesUiState(
-            serverUrl = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL,
-        )
-    )
+    private val _uiState = MutableStateFlow(MoodTunesUiState())
     val uiState: StateFlow<MoodTunesUiState> = _uiState.asStateFlow()
 
-    /** Opens the in-app front camera scanner. */
-    fun openCamera() {
-        _uiState.update { it.copy(showCamera = true, errorMessage = null) }
+    init {
+        restoreSavedCalibration()
     }
 
-    /** Closes the camera scanner without uploading. */
-    fun closeCamera() {
-        _uiState.update { it.copy(showCamera = false) }
+    /** Restores the previously calibrated neutral baseline into Python on app launch. */
+    private fun restoreSavedCalibration() {
+        val savedBaseline = prefs.getString(KEY_BASELINE_JSON, null) ?: return
+        viewModelScope.launch {
+            when (val result = pythonEngine.calibrate(savedBaseline)) {
+                is PythonResult.Success -> {
+                    _uiState.update { it.copy(isCalibrated = true) }
+                }
+                is PythonResult.Error -> {
+                    _uiState.update { it.copy(errorMessage = result.message) }
+                }
+            }
+        }
     }
 
-    /** Shows or hides the Server Settings dialog. */
-    fun setSettingsDialogVisible(visible: Boolean) {
-        _uiState.update { it.copy(showSettingsDialog = visible) }
+    fun startPrimaryAction() {
+        val mode = if (_uiState.value.isCalibrated) ScanMode.SCAN else ScanMode.CALIBRATE
+        openScanner(mode)
     }
 
-    /** Saves the server address to SharedPreferences. */
-    fun saveServerUrl(newUrl: String) {
-        val cleaned = newUrl.trim().trimEnd('/')
-        prefs.edit().putString(KEY_SERVER_URL, cleaned).apply()
+    fun openScanner(mode: ScanMode) {
         _uiState.update {
             it.copy(
-                serverUrl = cleaned,
-                showSettingsDialog = false,
+                activeScanMode = mode,
                 errorMessage = null,
+                infoBanner = null,
             )
         }
     }
 
-    /** Uploads the captured selfie JPEG to POST {baseUrl}/detect. */
-    fun uploadMoodPhoto(jpegBytes: ByteArray) {
-        val baseUrl = _uiState.value.serverUrl
+    fun closeScanner() {
+        _uiState.update { it.copy(activeScanMode = null) }
+    }
+
+    fun toggleDebug(enabled: Boolean) {
+        _uiState.update { it.copy(isDebugEnabled = enabled) }
+    }
+
+    /** Receives averaged ML Kit measurements after 2 seconds of front-camera scanning. */
+    fun onMeasurementsCaptured(mode: ScanMode, measurements: FaceMeasurements, frameCount: Int) {
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    showCamera = false,
+                    activeScanMode = null,
                     isLoading = true,
+                    statusText = if (mode == ScanMode.CALIBRATE) {
+                        "Saving neutral baseline…"
+                    } else {
+                        "Analyzing your mood…"
+                    },
                     errorMessage = null,
+                    infoBanner = null,
                 )
             }
-            when (val result = repository.detectMood(baseUrl, jpegBytes)) {
-                is ApiResult.Success -> {
-                    val mood = Mood.fromApiKey(result.data.mood)
-                    val emotionText = result.data.emotion.replaceFirstChar { it.uppercase() }
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            hasDetectedOnce = true,
-                            currentMood = mood,
-                            detectedEmotion = emotionText,
-                            songs = result.data.songs,
-                            errorMessage = null,
-                        )
+
+            when (mode) {
+                ScanMode.CALIBRATE -> {
+                    when (val result = pythonEngine.calibrate(measurements.toJsonString())) {
+                        is PythonResult.Success -> {
+                            prefs.edit().putString(KEY_BASELINE_JSON, result.value).apply()
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    statusText = null,
+                                    isCalibrated = true,
+                                    infoBanner = "Neutral face calibrated ($frameCount frames). Tap Scan my mood!",
+                                )
+                            }
+                        }
+
+                        is PythonResult.Error -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    statusText = null,
+                                    errorMessage = result.message,
+                                )
+                            }
+                        }
                     }
                 }
 
-                is ApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = result.message,
-                        )
+                ScanMode.SCAN -> {
+                    when (val result = pythonEngine.detect(measurements, frameCount)) {
+                        is PythonResult.Success -> {
+                            val output = result.value
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    statusText = null,
+                                    hasDetectedOnce = true,
+                                    currentMood = output.mood,
+                                    songs = output.songs,
+                                    debugSnapshot = output.debug,
+                                    errorMessage = null,
+                                )
+                            }
+                        }
+
+                        is PythonResult.Error -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    statusText = null,
+                                    errorMessage = result.message,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    /** Manual mood chip backup: calls GET {baseUrl}/songs/{mood}. */
+    /** Manual mood button backup — asks Python mood.get_songs(mood) directly. */
     fun selectMoodManually(mood: Mood) {
-        val baseUrl = _uiState.value.serverUrl
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    currentMood = mood,
-                    detectedEmotion = mood.label,
-                    hasDetectedOnce = true,
                     isLoading = true,
+                    statusText = "Loading songs…",
                     errorMessage = null,
+                    infoBanner = null,
                 )
             }
-            when (val result = repository.fetchSongs(baseUrl, mood)) {
-                is ApiResult.Success -> {
+            when (val result = pythonEngine.getSongs(mood)) {
+                is PythonResult.Success -> {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            currentMood = Mood.fromApiKey(result.data.mood),
-                            songs = result.data.songs,
+                            statusText = null,
+                            hasDetectedOnce = true,
+                            currentMood = result.value.mood,
+                            songs = result.value.songs,
                             errorMessage = null,
                         )
                     }
                 }
 
-                is ApiResult.Error -> {
+                is PythonResult.Error -> {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            songs = emptyList(),
+                            statusText = null,
                             errorMessage = result.message,
                         )
                     }
@@ -151,17 +203,19 @@ class MoodTuneViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun showError(message: String) {
-        _uiState.update { it.copy(errorMessage = message) }
+        _uiState.update { it.copy(activeScanMode = null, isLoading = false, errorMessage = message) }
     }
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    fun clearInfo() {
+        _uiState.update { it.copy(infoBanner = null) }
+    }
+
     companion object {
-        private const val PREFS_NAME = "moodtunes_prefs"
-        private const val KEY_SERVER_URL = "server_url"
-        // Default points to host PC from an Android emulator; change in Settings for a real phone
-        const val DEFAULT_SERVER_URL = "http://10.0.2.2:8000"
+        private const val PREFS_NAME = "moodtunes_ondevice_prefs"
+        private const val KEY_BASELINE_JSON = "neutral_baseline_json"
     }
 }

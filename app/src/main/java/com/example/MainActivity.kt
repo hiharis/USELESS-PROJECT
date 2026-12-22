@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,11 +38,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FaceRetouchingNatural
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -50,16 +53,23 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,16 +78,21 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.DebugSnapshot
 import com.example.data.Mood
+import com.example.data.ScanMode
 import com.example.data.Song
 import com.example.ui.MoodTuneViewModel
 import com.example.ui.MoodTunesUiState
 import com.example.ui.components.CameraScannerView
-import com.example.ui.components.SettingsDialog
 import com.example.ui.theme.LocalMoodPalette
 import com.example.ui.theme.MoodTuneTheme
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusErrorContainer
+import java.util.Locale
+
+private val SuccessGreen = Color(0xFF4CE0A8)
+private val SuccessGreenContainer = Color(0xFF123328)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,43 +111,52 @@ class MainActivity : ComponentActivity() {
 private fun MoodTunesApp(viewModel: MoodTuneViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var pendingMode by remember { mutableStateOf(ScanMode.SCAN) }
 
-    // Runtime camera permission launcher
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            viewModel.openCamera()
+            viewModel.openScanner(pendingMode)
         } else {
             viewModel.showError(context.getString(R.string.camera_permission_denied))
         }
     }
 
-    fun onScanButtonClick() {
-        val hasPermission = ContextCompat.checkSelfPermission(
+    fun requestCameraAndOpen(mode: ScanMode) {
+        val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA,
         ) == PackageManager.PERMISSION_GRANTED
-        if (hasPermission) {
-            viewModel.openCamera()
+        if (granted) {
+            viewModel.openScanner(mode)
         } else {
+            pendingMode = mode
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
-    // Accent colors smoothly animate between Yellow (Happy), Blue (Sad), Red (Angry), Purple (Neutral)
+    // Accent colors smoothly animate: Yellow (Happy), Blue (Sad), Red (Angry), Purple (Neutral)
     MoodTuneTheme(moodPalette = state.currentMood.palette) {
-        if (state.showCamera) {
+        val scanMode = state.activeScanMode
+        if (scanMode != null) {
             CameraScannerView(
-                onPhotoCaptured = viewModel::uploadMoodPhoto,
-                onClose = viewModel::closeCamera,
+                mode = scanMode,
+                onMeasurementsCaptured = { avg, count ->
+                    viewModel.onMeasurementsCaptured(scanMode, avg, count)
+                },
+                onClose = viewModel::closeScanner,
                 onCameraError = viewModel::showError,
             )
         } else {
             MoodTunesMainScreen(
                 state = state,
-                onOpenSettings = { viewModel.setSettingsDialogVisible(true) },
-                onScanClick = ::onScanButtonClick,
+                onPrimaryCameraClick = {
+                    val mode = if (state.isCalibrated) ScanMode.SCAN else ScanMode.CALIBRATE
+                    requestCameraAndOpen(mode)
+                },
+                onRecalibrateClick = { requestCameraAndOpen(ScanMode.CALIBRATE) },
+                onToggleDebug = viewModel::toggleDebug,
                 onSelectMoodChip = viewModel::selectMoodManually,
                 onSongClick = { song ->
                     openYouTubeSearch(
@@ -142,14 +166,7 @@ private fun MoodTunesApp(viewModel: MoodTuneViewModel = viewModel()) {
                     )
                 },
                 onDismissError = viewModel::clearError,
-            )
-        }
-
-        if (state.showSettingsDialog) {
-            SettingsDialog(
-                currentUrl = state.serverUrl,
-                onSave = viewModel::saveServerUrl,
-                onDismiss = { viewModel.setSettingsDialogVisible(false) },
+                onDismissInfo = viewModel::clearInfo,
             )
         }
     }
@@ -158,11 +175,13 @@ private fun MoodTunesApp(viewModel: MoodTuneViewModel = viewModel()) {
 @Composable
 private fun MoodTunesMainScreen(
     state: MoodTunesUiState,
-    onOpenSettings: () -> Unit,
-    onScanClick: () -> Unit,
+    onPrimaryCameraClick: () -> Unit,
+    onRecalibrateClick: () -> Unit,
+    onToggleDebug: (Boolean) -> Unit,
     onSelectMoodChip: (Mood) -> Unit,
     onSongClick: (Song) -> Unit,
     onDismissError: () -> Unit,
+    onDismissInfo: () -> Unit,
 ) {
     val palette = LocalMoodPalette.current
 
@@ -184,148 +203,215 @@ private fun MoodTunesMainScreen(
                 )
                 .padding(innerPadding),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp),
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 12.dp,
+                    bottom = 148.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize(),
             ) {
-                // Top bar: app name + settings icon
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 14.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .testTag("settings_button"),
+                // Top bar: App name + Recalibrate + Debug switch
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = stringResource(R.string.settings_content_desc),
-                            tint = palette.primary,
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.displaySmall,
+                            color = MaterialTheme.colorScheme.onBackground,
                         )
-                    }
-                }
-
-                // Mood card showing detected emotion, emoji, and short message
-                MoodCard(
-                    state = state,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                // Error banner (permission denied, no face found, server unreachable, etc.)
-                if (state.errorMessage != null) {
-                    Spacer(Modifier.height(12.dp))
-                    ErrorBanner(
-                        message = state.errorMessage,
-                        onDismiss = onDismissError,
-                    )
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                // Four manual backup mood chips
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Mood.entries.forEach { mood ->
-                        val isSelected = state.hasDetectedOnce && state.currentMood == mood
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { onSelectMoodChip(mood) },
-                            label = {
-                                Text(
-                                    text = mood.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelLarge,
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = onRecalibrateClick,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .testTag("recalibrate_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = stringResource(R.string.recalibrate),
+                                    tint = palette.primary,
                                 )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = mood.palette.container,
-                                selectedLabelColor = mood.palette.primary,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = isSelected,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                selectedBorderColor = mood.palette.primary,
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("mood_chip_${mood.apiKey}"),
-                        )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                    .padding(start = 12.dp, end = 6.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = stringResource(R.string.debug_label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Switch(
+                                        checked = state.isDebugEnabled,
+                                        onCheckedChange = onToggleDebug,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = palette.onPrimary,
+                                            checkedTrackColor = palette.primary,
+                                        ),
+                                        modifier = Modifier.testTag("debug_switch"),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                // Mood card showing calibration prompt, loading spinner, or detected mood
+                item {
+                    MoodCard(
+                        state = state,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
 
-                Text(
-                    text = stringResource(R.string.songs_heading),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
+                // Success banner after calibration
+                item {
+                    AnimatedVisibility(visible = state.infoBanner != null) {
+                        state.infoBanner?.let { msg ->
+                            InfoBanner(message = msg, onDismiss = onDismissInfo)
+                        }
+                    }
+                }
 
-                Spacer(Modifier.height(10.dp))
+                // Error banner (permission denied, no face, camera error, or Python error)
+                item {
+                    AnimatedVisibility(visible = state.errorMessage != null) {
+                        state.errorMessage?.let { msg ->
+                            ErrorBanner(message = msg, onDismiss = onDismissError)
+                        }
+                    }
+                }
 
-                // Scrollable song list (leaves room at bottom for the round camera button)
-                if (state.songs.isEmpty() && !state.isLoading) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                // Optional debug card displaying raw measurements & Python scores
+                item {
+                    AnimatedVisibility(visible = state.isDebugEnabled) {
+                        DebugMeasurementsCard(snapshot = state.debugSnapshot)
+                    }
+                }
+
+                // Four manual backup mood chips (call Python get_songs)
+                item {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
-                            .weight(1f)
                             .fillMaxWidth()
-                            .padding(bottom = 120.dp),
+                            .padding(top = 4.dp),
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = palette.primary.copy(alpha = 0.65f),
-                                modifier = Modifier.size(44.dp),
+                        Mood.entries.forEach { mood ->
+                            val isSelected = state.hasDetectedOnce && state.currentMood == mood
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectMoodChip(mood) },
+                                label = {
+                                    Text(
+                                        text = mood.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = mood.palette.container,
+                                    selectedLabelColor = mood.palette.primary,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                    selectedBorderColor = mood.palette.primary,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("mood_chip_${mood.apiKey}"),
                             )
-                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
+                }
+
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.songs_heading),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        if (state.isCalibrated) {
                             Text(
-                                text = stringResource(R.string.empty_songs_hint),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
+                                text = stringResource(R.string.recalibrate),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.primary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onRecalibrateClick)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                             )
+                        }
+                    }
+                }
+
+                if (state.songs.isEmpty() && !state.isLoading) {
+                    item {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 44.dp),
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = palette.primary.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(44.dp),
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = stringResource(R.string.empty_songs_hint),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
                         }
                     }
                 } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 140.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                    ) {
-                        items(state.songs) { song ->
-                            SongRowCard(
-                                song = song,
-                                onClick = { onSongClick(song) },
-                            )
-                        }
+                    items(state.songs) { song ->
+                        SongRowCard(
+                            song = song,
+                            onClick = { onSongClick(song) },
+                        )
                     }
                 }
             }
 
-            // Large round "Scan my mood" camera button at the bottom center
+            // Large round bottom-center button: Calibrate (first use) or Scan my mood
+            val buttonLabel = if (state.isCalibrated) {
+                stringResource(R.string.scan_my_mood)
+            } else {
+                stringResource(R.string.calibrate_neutral)
+            }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -334,7 +420,7 @@ private fun MoodTunesMainScreen(
                     .padding(bottom = 18.dp),
             ) {
                 Surface(
-                    onClick = onScanClick,
+                    onClick = onPrimaryCameraClick,
                     enabled = !state.isLoading,
                     color = palette.primary,
                     shape = CircleShape,
@@ -346,8 +432,8 @@ private fun MoodTunesMainScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.CameraAlt,
-                            contentDescription = stringResource(R.string.scan_my_mood),
+                            imageVector = if (state.isCalibrated) Icons.Rounded.CameraAlt else Icons.Rounded.FaceRetouchingNatural,
+                            contentDescription = buttonLabel,
                             tint = palette.onPrimary,
                             modifier = Modifier.size(34.dp),
                         )
@@ -355,7 +441,7 @@ private fun MoodTunesMainScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = stringResource(R.string.scan_my_mood),
+                    text = buttonLabel,
                     style = MaterialTheme.typography.labelLarge,
                     color = palette.primary,
                 )
@@ -394,7 +480,7 @@ private fun MoodCard(
                 )
                 Spacer(Modifier.width(16.dp))
                 Text(
-                    text = stringResource(R.string.reading_mood),
+                    text = state.statusText ?: stringResource(R.string.reading_mood),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -407,16 +493,20 @@ private fun MoodCard(
                     .padding(horizontal = 20.dp, vertical = 22.dp),
             ) {
                 Text(
-                    text = if (state.hasDetectedOnce) mood.emoji else "🎧",
+                    text = when {
+                        state.hasDetectedOnce -> mood.emoji
+                        !state.isCalibrated -> "🙂"
+                        else -> "🎧"
+                    },
                     fontSize = 48.sp,
                 )
                 Spacer(Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (state.hasDetectedOnce) {
-                            state.detectedEmotion ?: mood.label
-                        } else {
-                            stringResource(R.string.mood_prompt_before_scan)
+                        text = when {
+                            state.hasDetectedOnce -> mood.label
+                            !state.isCalibrated -> stringResource(R.string.mood_prompt_calibrate)
+                            else -> stringResource(R.string.mood_prompt_before_scan)
                         },
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = if (state.hasDetectedOnce) palette.primary else MaterialTheme.colorScheme.onSurface,
@@ -430,6 +520,106 @@ private fun MoodCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DebugMeasurementsCard(snapshot: DebugSnapshot?) {
+    val palette = LocalMoodPalette.current
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, palette.primary.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
+            .testTag("debug_card"),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(14.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.debug_heading),
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.primary,
+            )
+            if (snapshot == null) {
+                Text(
+                    text = "Run a 2-second scan to inspect ML Kit measurements and Python scores.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = "frames=${snapshot.frameCount}  calibrated=${snapshot.calibrated}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Measurements (Δ vs neutral):\n" + listOf(
+                        "smile",
+                        "mouth_corner_height",
+                        "eyebrow_height",
+                        "eyebrow_gap",
+                    ).joinToString("\n") { key ->
+                        val m = snapshot.measurements[key] ?: 0.0
+                        val b = snapshot.baseline[key] ?: 0.0
+                        val d = snapshot.deltas[key] ?: 0.0
+                        String.format(Locale.US, "%-19s %.4f (base %.4f, Δ %+.4f)", key, m, b, d)
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Scores: " + snapshot.scores.entries.joinToString("  ") { (k, v) ->
+                        String.format(Locale.US, "%s=%.2f", k, v)
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = palette.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoBanner(
+    message: String,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        color = SuccessGreenContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, SuccessGreen.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .testTag("info_banner"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = SuccessGreen,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onDismiss) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

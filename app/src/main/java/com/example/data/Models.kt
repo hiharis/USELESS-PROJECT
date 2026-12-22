@@ -5,11 +5,11 @@ import com.example.ui.theme.HappyPalette
 import com.example.ui.theme.MoodPalette
 import com.example.ui.theme.NeutralPalette
 import com.example.ui.theme.SadPalette
-import com.squareup.moshi.JsonClass
+import org.json.JSONObject
 
 /**
- * The four moods supported by the Python backend.
- * Each mood carries its API key, display label, emoji, short message, and accent palette.
+ * UI presentation metadata for the four moods returned by Python (mood.py).
+ * Mood decisions and song lists live exclusively in app/src/main/python/mood.py.
  */
 enum class Mood(
     val apiKey: String,
@@ -48,35 +48,76 @@ enum class Mood(
     );
 
     companion object {
-        fun fromApiKey(value: String?): Mood =
-            entries.firstOrNull { it.apiKey.equals(value, ignoreCase = true) } ?: NEUTRAL
+        fun fromKey(value: String?): Mood =
+            entries.firstOrNull { it.apiKey.equals(value?.trim(), ignoreCase = true) } ?: NEUTRAL
     }
 }
 
-/** A single song item returned by the backend. */
-@JsonClass(generateAdapter = true)
+/** Whether the camera is capturing a neutral baseline or scanning the user's mood. */
+enum class ScanMode {
+    CALIBRATE,
+    SCAN,
+}
+
+/** A song returned by mood.py (title + artist). */
 data class Song(
     val title: String,
     val artist: String,
 )
 
-/** Response body from GET /songs/{mood}. */
-@JsonClass(generateAdapter = true)
-data class SongsResponse(
-    val mood: String,
-    val songs: List<Song>,
+/**
+ * Four face-width-normalized measurements sent to Python mood.py.
+ */
+data class FaceMeasurements(
+    val smile: Float,
+    val mouthCornerHeight: Float,
+    val eyebrowHeight: Float,
+    val eyebrowGap: Float,
+) {
+    fun toJsonString(): String = JSONObject().apply {
+        put("smile", smile.toDouble())
+        put("mouth_corner_height", mouthCornerHeight.toDouble())
+        put("eyebrow_height", eyebrowHeight.toDouble())
+        put("eyebrow_gap", eyebrowGap.toDouble())
+    }.toString()
+
+    companion object {
+        /** Averages measurements collected across multiple camera frames. */
+        fun averageOf(frames: List<FaceMeasurements>): FaceMeasurements {
+            val count = frames.size.toFloat()
+            return FaceMeasurements(
+                smile = frames.sumOf { it.smile.toDouble() }.toFloat() / count,
+                mouthCornerHeight = frames.sumOf { it.mouthCornerHeight.toDouble() }.toFloat() / count,
+                eyebrowHeight = frames.sumOf { it.eyebrowHeight.toDouble() }.toFloat() / count,
+                eyebrowGap = frames.sumOf { it.eyebrowGap.toDouble() }.toFloat() / count,
+            )
+        }
+    }
+}
+
+/** Debug details returned by Python mood.detect() for display when the Debug switch is on. */
+data class DebugSnapshot(
+    val frameCount: Int,
+    val calibrated: Boolean,
+    val measurements: Map<String, Double>,
+    val baseline: Map<String, Double>,
+    val deltas: Map<String, Double>,
+    val scores: Map<String, Double>,
 )
 
-/** Response body from POST /detect. */
-@JsonClass(generateAdapter = true)
-data class DetectResponse(
-    val emotion: String,
-    val mood: String,
+/** Result wrapper for Python calls so any Chaquopy / JSON error is shown clearly. */
+sealed interface PythonResult<out T> {
+    data class Success<T>(val value: T) : PythonResult<T>
+    data class Error(val message: String) : PythonResult<Nothing>
+}
+
+data class MoodDetectionOutput(
+    val mood: Mood,
     val songs: List<Song>,
+    val debug: DebugSnapshot,
 )
 
-/** FastAPI error body format: {"detail": "message"}. */
-@JsonClass(generateAdapter = true)
-data class ApiErrorResponse(
-    val detail: String? = null,
+data class SongsOutput(
+    val mood: Mood,
+    val songs: List<Song>,
 )

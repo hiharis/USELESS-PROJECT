@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Needed to talk to the Python FastAPI server -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Needed for the in-app front camera mood scanner -->
+    <!-- Camera access for on-device ML Kit mood scanning -->
     <uses-permission android:name="android.permission.CAMERA" />
 
     <uses-feature
@@ -18,8 +16,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MoodTune"
-        android:usesCleartextTraffic="true">
+        android:theme="@style/Theme.MoodTune">
 
         <activity
             android:name=".MainActivity"

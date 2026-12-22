@@ -1,15 +1,24 @@
 <resources>
     <string name="app_name">MoodTunes</string>
-    <string name="settings_content_desc">Server settings</string>
     <string name="mood_prompt_before_scan">Tap the button to detect your mood</string>
+    <string name="mood_prompt_calibrate">First, capture a relaxed neutral face</string>
+    <string name="calibrate_neutral">Calibrate</string>
+    <string name="recalibrate">Recalibrate</string>
     <string name="scan_my_mood">Scan my mood</string>
-    <string name="reading_mood">Reading your mood…</string>
-    <string name="capture_photo">Capture</string>
+    <string name="reading_mood">Analyzing your mood…</string>
+    <string name="calibrating_neutral">Saving neutral baseline…</string>
     <string name="close_camera">Close camera</string>
-    <string name="camera_hint">Center your face in good light</string>
+    <string name="camera_calibrate_hint">Relax your face and look at the camera</string>
+    <string name="camera_scan_hint">Hold your expression for 2 seconds</string>
+    <string name="camera_no_face_yet">Looking for your face…</string>
+    <string name="camera_face_locked">Face detected · %1$d frames</string>
     <string name="play_song_content_desc">Play on YouTube</string>
     <string name="songs_heading">Recommended Songs</string>
-    <string name="empty_songs_hint">Songs matching your mood will appear here.</string>
+    <string name="empty_songs_hint">Calibrate and scan your face, or tap a mood chip.</string>
+    <string name="debug_label">Debug</string>
+    <string name="debug_heading">Python Engine Debug</string>
+    <string name="calibrated_notice">Neutral face calibrated. Ready to scan!</string>
+    <string name="no_face_found">No face detected. Face the camera in good light and try again.</string>
 
     <!-- Mood chips -->
     <string name="mood_happy">Happy</string>
@@ -17,18 +26,8 @@
     <string name="mood_angry">Angry</string>
     <string name="mood_neutral">Neutral</string>
 
-    <!-- Settings dialog -->
-    <string name="settings_title">Server Settings</string>
-    <string name="settings_description">Enter the address of your Python MoodTunes server.</string>
-    <string name="server_url_label">Server Address</string>
-    <string name="server_url_hint">http://192.168.1.5:8000</string>
-    <string name="save">Save</string>
-    <string name="cancel">Cancel</string>
-    <string name="invalid_url">Please enter a URL starting with http:// or https://</string>
-
     <!-- Error messages -->
     <string name="camera_permission_denied">Camera permission denied. Allow camera access or tap a mood chip instead.</string>
-    <string name="server_unreachable">Could not reach the server. Check the address in Settings and make sure it is running.</string>
     <string name="camera_open_error">Could not start the front camera.</string>
     <string name="no_youtube_app">No app available to open YouTube search.</string>
 </resources>
