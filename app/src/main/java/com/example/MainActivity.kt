@@ -9,70 +9,75 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.Mood
 import com.example.data.Song
-import com.example.ui.AppDestination
 import com.example.ui.MoodTuneViewModel
-import com.example.ui.components.MiniQueueBar
-import com.example.ui.components.TrackDetailSheet
-import com.example.ui.screens.LibraryScreen
-import com.example.ui.screens.ServerScreen
-import com.example.ui.screens.StudioScreen
+import com.example.ui.MoodTunesUiState
+import com.example.ui.components.CameraScannerView
+import com.example.ui.components.SettingsDialog
 import com.example.ui.theme.LocalMoodPalette
 import com.example.ui.theme.MoodTuneTheme
-import java.io.File
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusErrorContainer
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,338 +87,466 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent {
-            MoodTuneApp()
+            MoodTunesApp()
         }
     }
 }
 
-private data class NavItem(
-    val destination: AppDestination,
-    val labelRes: Int,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
-    val testTag: String,
-)
-
-private val NAV_ITEMS = listOf(
-    NavItem(
-        destination = AppDestination.STUDIO,
-        labelRes = R.string.nav_studio,
-        selectedIcon = Icons.Rounded.GraphicEq,
-        unselectedIcon = Icons.Outlined.GraphicEq,
-        testTag = "nav_studio",
-    ),
-    NavItem(
-        destination = AppDestination.LIBRARY,
-        labelRes = R.string.nav_library,
-        selectedIcon = Icons.Rounded.LibraryMusic,
-        unselectedIcon = Icons.Outlined.LibraryMusic,
-        testTag = "nav_library",
-    ),
-    NavItem(
-        destination = AppDestination.SERVER,
-        labelRes = R.string.nav_server,
-        selectedIcon = Icons.Rounded.Dns,
-        unselectedIcon = Icons.Outlined.Dns,
-        testTag = "nav_server",
-    ),
-)
-
 @Composable
-private fun MoodTuneApp(viewModel: MoodTuneViewModel = viewModel()) {
+private fun MoodTunesApp(viewModel: MoodTuneViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val snackbarHostState = remember { SnackbarHostState() }
-    var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
 
-    val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val captured = pendingCaptureUri
-        if (success && captured != null) {
-            viewModel.analyzeImage(captured)
-        }
-    }
-
-    fun launchCameraCapture() {
-        val uri = createTempCaptureUri(context)
-        if (uri != null) {
-            pendingCaptureUri = uri
-            runCatching { takePictureLauncher.launch(uri) }
-                .onFailure { viewModel.showMessage("Could not open camera on this device.") }
-        } else {
-            viewModel.showMessage("Could not create temporary file for camera capture.")
-        }
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+    // Runtime camera permission launcher
+    val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            launchCameraCapture()
+            viewModel.openCamera()
         } else {
-            viewModel.showMessage(context.getString(R.string.camera_permission_denied))
+            viewModel.showError(context.getString(R.string.camera_permission_denied))
         }
     }
 
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.analyzeImage(uri)
-        }
-    }
-
-    fun handleScanCameraClick() {
-        val granted = ContextCompat.checkSelfPermission(
+    fun onScanButtonClick() {
+        val hasPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA,
         ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            launchCameraCapture()
+        if (hasPermission) {
+            viewModel.openCamera()
         } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
-    fun handlePickPhotoClick() {
-        photoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
-    }
+    // Accent colors smoothly animate between Yellow (Happy), Blue (Sad), Red (Angry), Purple (Neutral)
+    MoodTuneTheme(moodPalette = state.currentMood.palette) {
+        if (state.showCamera) {
+            CameraScannerView(
+                onPhotoCaptured = viewModel::uploadMoodPhoto,
+                onClose = viewModel::closeCamera,
+                onCameraError = viewModel::showError,
+            )
+        } else {
+            MoodTunesMainScreen(
+                state = state,
+                onOpenSettings = { viewModel.setSettingsDialogVisible(true) },
+                onScanClick = ::onScanButtonClick,
+                onSelectMoodChip = viewModel::selectMoodManually,
+                onSongClick = { song ->
+                    openYouTubeSearch(
+                        context = context,
+                        song = song,
+                        onError = { viewModel.showError(context.getString(R.string.no_youtube_app)) },
+                    )
+                },
+                onDismissError = viewModel::clearError,
+            )
+        }
 
-    LaunchedEffect(state.snackbarMessage) {
-        val msg = state.snackbarMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        viewModel.consumeSnackbar()
-    }
-
-    if (state.currentDestination != AppDestination.STUDIO) {
-        BackHandler {
-            viewModel.navigateTo(AppDestination.STUDIO)
+        if (state.showSettingsDialog) {
+            SettingsDialog(
+                currentUrl = state.serverUrl,
+                onSave = viewModel::saveServerUrl,
+                onDismiss = { viewModel.setSettingsDialogVisible(false) },
+            )
         }
     }
+}
 
-    MoodTuneTheme(moodPalette = state.selectedMood.palette) {
-        val palette = LocalMoodPalette.current
+@Composable
+private fun MoodTunesMainScreen(
+    state: MoodTunesUiState,
+    onOpenSettings: () -> Unit,
+    onScanClick: () -> Unit,
+    onSelectMoodChip: (Mood) -> Unit,
+    onSongClick: (Song) -> Unit,
+    onDismissError: () -> Unit,
+) {
+    val palette = LocalMoodPalette.current
 
-        BoxWithConstraints(
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+    ) { innerPadding ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            palette.glow.copy(alpha = 0.65f),
+                            MaterialTheme.colorScheme.background,
+                            MaterialTheme.colorScheme.background,
+                        )
+                    )
+                )
+                .padding(innerPadding),
         ) {
-            val useNavRail = maxWidth >= 600.dp
-
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                contentWindowInsets = WindowInsets.safeDrawing,
-                bottomBar = {
-                    if (!useNavRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            windowInsets = WindowInsets.navigationBars,
-                        ) {
-                            NAV_ITEMS.forEach { item ->
-                                val selected = state.currentDestination == item.destination
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.navigateTo(item.destination) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = stringResource(item.labelRes),
-                                        )
-                                    },
-                                    label = { Text(stringResource(item.labelRes)) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = palette.primary,
-                                        selectedTextColor = palette.primary,
-                                        indicatorColor = palette.container,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ),
-                                    modifier = Modifier.testTag(item.testTag),
-                                )
-                            }
-                        }
-                    }
-                },
-            ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+            ) {
+                // Top bar: app name + settings icon
                 Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 14.dp),
                 ) {
-                    if (useNavRail) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
-                        ) {
-                            NAV_ITEMS.forEach { item ->
-                                val selected = state.currentDestination == item.destination
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { viewModel.navigateTo(item.destination) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = stringResource(item.labelRes),
-                                        )
-                                    },
-                                    label = { Text(stringResource(item.labelRes)) },
-                                    colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = palette.primary,
-                                        selectedTextColor = palette.primary,
-                                        indicatorColor = palette.container,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ),
-                                    modifier = Modifier.testTag(item.testTag),
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .testTag("settings_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = stringResource(R.string.settings_content_desc),
+                            tint = palette.primary,
+                        )
+                    }
+                }
+
+                // Mood card showing detected emotion, emoji, and short message
+                MoodCard(
+                    state = state,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // Error banner (permission denied, no face found, server unreachable, etc.)
+                if (state.errorMessage != null) {
+                    Spacer(Modifier.height(12.dp))
+                    ErrorBanner(
+                        message = state.errorMessage,
+                        onDismiss = onDismissError,
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                // Four manual backup mood chips
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Mood.entries.forEach { mood ->
+                        val isSelected = state.hasDetectedOnce && state.currentMood == mood
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectMoodChip(mood) },
+                            label = {
+                                Text(
+                                    text = mood.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelLarge,
                                 )
-                            }
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = mood.palette.container,
+                                selectedLabelColor = mood.palette.primary,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                selectedBorderColor = mood.palette.primary,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("mood_chip_${mood.apiKey}"),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                Text(
+                    text = stringResource(R.string.songs_heading),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                // Scrollable song list (leaves room at bottom for the round camera button)
+                if (state.songs.isEmpty() && !state.isLoading) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(bottom = 120.dp),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = palette.primary.copy(alpha = 0.65f),
+                                modifier = Modifier.size(44.dp),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = stringResource(R.string.empty_songs_hint),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
-
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        val showMiniBar = state.selectedTrack != null &&
-                            state.currentDestination != AppDestination.SERVER
-                        val miniBarClearance = if (showMiniBar) 82.dp else 0.dp
-
-                        when (state.currentDestination) {
-                            AppDestination.STUDIO -> StudioScreen(
-                                state = state,
-                                bottomPadding = miniBarClearance,
-                                onScanCameraClick = ::handleScanCameraClick,
-                                onPickPhotoClick = ::handlePickPhotoClick,
-                                onSelectMood = viewModel::selectMood,
-                                onSelectTrack = { song ->
-                                    viewModel.selectTrack(song, state.selectedMood, openSheet = true)
-                                },
-                                onToggleSaveTrack = { song ->
-                                    viewModel.toggleSaveTrack(song, state.selectedMood)
-                                },
-                                onRefreshPlaylist = viewModel::refreshHealthAndPlaylist,
-                                onOpenServerSettings = { viewModel.navigateTo(AppDestination.SERVER) },
-                                onRetryScan = state.lastScannedImageUri?.let { uri ->
-                                    { viewModel.analyzeImage(uri) }
-                                },
-                                onDismissError = viewModel::dismissScanError,
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 140.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
+                        items(state.songs) { song ->
+                            SongRowCard(
+                                song = song,
+                                onClick = { onSongClick(song) },
                             )
-
-                            AppDestination.LIBRARY -> LibraryScreen(
-                                state = state,
-                                bottomPadding = miniBarClearance,
-                                onSelectTrack = { song, mood ->
-                                    viewModel.selectTrack(song, mood, openSheet = true)
-                                },
-                                onToggleSaveTrack = viewModel::toggleSaveTrack,
-                                onOpenMoodFromHistory = viewModel::openMoodFromHistory,
-                                onClearHistory = viewModel::clearScanHistory,
-                                onGoToStudio = { viewModel.navigateTo(AppDestination.STUDIO) },
-                            )
-
-                            AppDestination.SERVER -> ServerScreen(
-                                state = state,
-                                bottomPadding = 0.dp,
-                                onSaveAndTest = viewModel::saveAndTestServerUrl,
-                                onShowMessage = viewModel::showMessage,
-                            )
-                        }
-
-                        if (showMiniBar) {
-                            val activeSong = state.selectedTrack!!
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                            ) {
-                                MiniQueueBar(
-                                    song = activeSong,
-                                    mood = state.selectedTrackMood,
-                                    isSaved = activeSong.stableId in state.savedSongIds,
-                                    isVisualizerActive = state.isVisualizerActive,
-                                    onOpenSheet = { viewModel.setTrackSheetOpen(true) },
-                                    onToggleSave = {
-                                        viewModel.toggleSaveTrack(activeSong, state.selectedTrackMood)
-                                    },
-                                    onNext = viewModel::skipNextTrack,
-                                )
-                            }
                         }
                     }
                 }
             }
 
-            if (state.isTrackSheetOpen && state.selectedTrack != null) {
-                val activeSong = state.selectedTrack!!
-                TrackDetailSheet(
-                    song = activeSong,
-                    mood = state.selectedTrackMood,
-                    isSaved = activeSong.stableId in state.savedSongIds,
-                    isVisualizerActive = state.isVisualizerActive,
-                    onDismiss = { viewModel.setTrackSheetOpen(false) },
-                    onToggleSave = {
-                        viewModel.toggleSaveTrack(activeSong, state.selectedTrackMood)
-                    },
-                    onToggleVisualizer = viewModel::toggleVisualizer,
-                    onPrevious = viewModel::skipPreviousTrack,
-                    onNext = viewModel::skipNextTrack,
-                    onOpenYouTubeMusic = { song ->
-                        openExternalMusicSearch(
-                            context = context,
-                            song = song,
-                            urlTemplate = "https://music.youtube.com/search?q=%s",
-                            onFailure = { viewModel.showMessage(context.getString(R.string.error_no_music_app)) },
+            // Large round "Scan my mood" camera button at the bottom center
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 18.dp),
+            ) {
+                Surface(
+                    onClick = onScanClick,
+                    enabled = !state.isLoading,
+                    color = palette.primary,
+                    shape = CircleShape,
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .size(80.dp)
+                        .border(4.dp, MaterialTheme.colorScheme.background, CircleShape)
+                        .testTag("scan_mood_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.CameraAlt,
+                            contentDescription = stringResource(R.string.scan_my_mood),
+                            tint = palette.onPrimary,
+                            modifier = Modifier.size(34.dp),
                         )
-                    },
-                    onOpenSpotify = { song ->
-                        openExternalMusicSearch(
-                            context = context,
-                            song = song,
-                            urlTemplate = "https://open.spotify.com/search/%s",
-                            onFailure = { viewModel.showMessage(context.getString(R.string.error_no_music_app)) },
-                        )
-                    },
-                    onOpenWebSearch = { song ->
-                        openExternalMusicSearch(
-                            context = context,
-                            song = song,
-                            urlTemplate = "https://www.google.com/search?q=%s",
-                            onFailure = { viewModel.showMessage(context.getString(R.string.error_no_music_app)) },
-                        )
-                    },
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.scan_my_mood),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.primary,
                 )
             }
         }
     }
 }
 
-private fun createTempCaptureUri(context: Context): Uri? {
-    return runCatching {
-        val capturesDir = File(context.cacheDir, "captures").apply { mkdirs() }
-        val file = File(capturesDir, "mood_scan_${System.currentTimeMillis()}.jpg")
-        FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file,
-        )
-    }.getOrNull()
+@Composable
+private fun MoodCard(
+    state: MoodTunesUiState,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalMoodPalette.current
+    val mood = state.currentMood
+
+    Surface(
+        color = palette.container.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(26.dp),
+        modifier = modifier
+            .border(1.dp, palette.primary.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
+            .testTag("mood_card"),
+    ) {
+        if (state.isLoading) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 30.dp),
+            ) {
+                CircularProgressIndicator(
+                    color = palette.primary,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(30.dp),
+                )
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = stringResource(R.string.reading_mood),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+            ) {
+                Text(
+                    text = if (state.hasDetectedOnce) mood.emoji else "🎧",
+                    fontSize = 48.sp,
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (state.hasDetectedOnce) {
+                            state.detectedEmotion ?: mood.label
+                        } else {
+                            stringResource(R.string.mood_prompt_before_scan)
+                        },
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (state.hasDetectedOnce) palette.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (state.hasDetectedOnce) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = mood.message,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
-private fun openExternalMusicSearch(
+@Composable
+private fun ErrorBanner(
+    message: String,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        color = StatusErrorContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, StatusError.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .testTag("error_banner"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = StatusError,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("dismiss_error_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss error",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongRowCard(
+    song: Song,
+    onClick: () -> Unit,
+) {
+    val palette = LocalMoodPalette.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag("song_row"),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = song.artist,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(palette.container),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = stringResource(R.string.play_song_content_desc),
+                tint = palette.primary,
+                modifier = Modifier.size(26.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Opens a YouTube search for "<title> <artist>" using an ACTION_VIEW intent.
+ */
+private fun openYouTubeSearch(
     context: Context,
     song: Song,
-    urlTemplate: String,
-    onFailure: () -> Unit,
+    onError: () -> Unit,
 ) {
-    val encoded = Uri.encode("${song.title} ${song.artist}")
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(String.format(urlTemplate, encoded))).apply {
+    val query = Uri.encode("${song.title} ${song.artist}")
+    val url = "https://www.youtube.com/results?search_query=$query"
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     try {
         context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
-        onFailure()
+        onError()
     }
 }

@@ -1,85 +1,34 @@
 <resources>
-    <string name="app_name">MoodTune</string>
-    <string name="tagline">Emotion-tuned soundtracks</string>
+    <string name="app_name">MoodTunes</string>
+    <string name="settings_content_desc">Server settings</string>
+    <string name="mood_prompt_before_scan">Tap the button to detect your mood</string>
+    <string name="scan_my_mood">Scan my mood</string>
+    <string name="reading_mood">Reading your mood…</string>
+    <string name="capture_photo">Capture</string>
+    <string name="close_camera">Close camera</string>
+    <string name="camera_hint">Center your face in good light</string>
+    <string name="play_song_content_desc">Play on YouTube</string>
+    <string name="songs_heading">Recommended Songs</string>
+    <string name="empty_songs_hint">Songs matching your mood will appear here.</string>
 
-    <!-- Navigation -->
-    <string name="nav_studio">Studio</string>
-    <string name="nav_library">Library</string>
-    <string name="nav_server">Server</string>
+    <!-- Mood chips -->
+    <string name="mood_happy">Happy</string>
+    <string name="mood_sad">Sad</string>
+    <string name="mood_angry">Angry</string>
+    <string name="mood_neutral">Neutral</string>
 
-    <!-- Studio -->
-    <string name="studio_greeting">Feel the room.</string>
-    <string name="studio_subtitle">Scan a photo or pick a vibe to load your playlist.</string>
-    <string name="scan_camera_cta">Scan Face</string>
-    <string name="scan_gallery_cta">Pick Photo</string>
-    <string name="scanning_title">Reading expression…</string>
-    <string name="scanning_subtitle">Sending image to /detect</string>
-    <string name="mood_picker_title">Browse Moods</string>
-    <string name="playlist_heading">Up Next</string>
-    <string name="source_live_server">Live server</string>
-    <string name="source_bundled_catalog">Offline catalog</string>
-    <string name="retry_action">Retry</string>
-    <string name="server_settings_action">Server</string>
+    <!-- Settings dialog -->
+    <string name="settings_title">Server Settings</string>
+    <string name="settings_description">Enter the address of your Python MoodTunes server.</string>
+    <string name="server_url_label">Server Address</string>
+    <string name="server_url_hint">http://192.168.1.5:8000</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="invalid_url">Please enter a URL starting with http:// or https://</string>
 
-    <!-- Mood Labels -->
-    <string name="mood_happy_label">Happy</string>
-    <string name="mood_happy_subtitle">Upbeat energy &amp; bright hooks</string>
-    <string name="mood_happy_mapped">Happy · Surprise</string>
-    <string name="mood_sad_label">Sad</string>
-    <string name="mood_sad_subtitle">Reflective ballads &amp; warm comfort</string>
-    <string name="mood_sad_mapped">Sad</string>
-    <string name="mood_angry_label">Angry</string>
-    <string name="mood_angry_subtitle">Calming reset to ease tension</string>
-    <string name="mood_angry_mapped">Angry · Disgust · Fear</string>
-    <string name="mood_neutral_label">Neutral</string>
-    <string name="mood_neutral_subtitle">Easy listening &amp; steady flow</string>
-    <string name="mood_neutral_mapped">Neutral</string>
-
-    <!-- Errors & Status -->
-    <string name="status_connected">Connected</string>
-    <string name="status_offline">Offline</string>
-    <string name="status_checking">Checking</string>
-    <string name="camera_permission_denied">Camera permission is needed to take a selfie. You can still pick a photo instead.</string>
-    <string name="error_no_face">No face found. Try again in better light.</string>
-    <string name="error_invalid_image">Invalid image format. Please choose another photo.</string>
-    <string name="error_server_unreachable">Could not reach %1$s. Start your FastAPI backend or update the URL in Server settings.</string>
-    <string name="error_no_music_app">No app available to open this song search.</string>
-
-    <!-- Now Playing Queue -->
-    <string name="queue_label">Selected Track</string>
-    <string name="queue_preview_hint">Queue preview · Tap Open to listen</string>
-    <string name="open_youtube_music">YouTube Music</string>
-    <string name="open_spotify">Spotify</string>
-    <string name="open_web_search">Web</string>
-    <string name="save_track">Save track</string>
-    <string name="remove_saved_track">Remove saved track</string>
-    <string name="previous_track">Previous track</string>
-    <string name="next_track">Next track</string>
-    <string name="play_external">Open track</string>
-
-    <!-- Library -->
-    <string name="library_title">Library</string>
-    <string name="library_tab_saved">Saved</string>
-    <string name="library_tab_history">Scans</string>
-    <string name="empty_saved_title">No saved tracks yet</string>
-    <string name="empty_saved_body">Tap the heart on any song in your mood playlist to keep it here.</string>
-    <string name="empty_history_title">No emotion scans yet</string>
-    <string name="empty_history_body">Scan your face or pick a photo in Studio to see your detected emotion history.</string>
-    <string name="clear_history">Clear history</string>
-    <string name="go_to_studio">Open Studio</string>
-
-    <!-- Server -->
-    <string name="server_title">Backend Server</string>
-    <string name="server_subtitle">Connect MoodTune to your FastAPI DeepFace service.</string>
-    <string name="server_url_label">Server Base URL</string>
-    <string name="server_url_placeholder">http://10.0.2.2:8000</string>
-    <string name="save_and_test">Save &amp; Test</string>
-    <string name="preset_emulator">Emulator host</string>
-    <string name="preset_localhost">Localhost</string>
-    <string name="endpoints_heading">Endpoints Used</string>
-    <string name="mood_map_heading">Emotion Mapping</string>
-    <string name="uvicorn_heading">Run Locally</string>
-    <string name="copy_command">Copy command</string>
-    <string name="command_copied">Command copied</string>
-    <string name="invalid_url_error">Enter a valid http:// or https:// URL.</string>
+    <!-- Error messages -->
+    <string name="camera_permission_denied">Camera permission denied. Allow camera access or tap a mood chip instead.</string>
+    <string name="server_unreachable">Could not reach the server. Check the address in Settings and make sure it is running.</string>
+    <string name="camera_open_error">Could not start the front camera.</string>
+    <string name="no_youtube_app">No app available to open YouTube search.</string>
 </resources>

@@ -1,6 +1,6 @@
 {
-  "name": "MoodTune",
-  "description": "Emotion-aware music player powered by your FastAPI DeepFace backend.",
+  "name": "MoodTunes",
+  "description": "Emotion-based music player prototype using CameraX and a Python FastAPI server.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
