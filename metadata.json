@@ -1,0 +1,6 @@
+{
+  "name": "MoodTune",
+  "description": "Emotion-aware music player powered by your FastAPI DeepFace backend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
