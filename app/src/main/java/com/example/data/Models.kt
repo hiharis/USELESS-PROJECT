@@ -53,6 +53,29 @@ enum class Mood(
     }
 }
 
+/** Music region preference passed to Python mood.py (song lists live exclusively in Python). */
+enum class MusicRegion(
+    val apiKey: String,
+    val label: String,
+) {
+    PAKISTANI(apiKey = "pakistani", label = "Pakistani"),
+    INDIAN(apiKey = "indian", label = "Indian"),
+    AMERICAN(apiKey = "american", label = "American"),
+    EUROPEAN(apiKey = "european", label = "European");
+
+    companion object {
+        fun fromKey(value: String?): MusicRegion =
+            entries.firstOrNull { it.apiKey.equals(value?.trim(), ignoreCase = true) } ?: PAKISTANI
+    }
+}
+
+/** The three input tabs shown on the main MoodTunes screen. */
+enum class InputTab {
+    CAMERA,
+    VOICE,
+    TEXT,
+}
+
 /** Whether the camera is capturing a neutral baseline or scanning the user's mood. */
 enum class ScanMode {
     CALIBRATE,
@@ -95,14 +118,18 @@ data class FaceMeasurements(
     }
 }
 
-/** Debug details returned by Python mood.detect() for display when the Debug switch is on. */
+/** Debug details returned by Python mood.detect() or mood.detect_text(). */
 data class DebugSnapshot(
-    val frameCount: Int,
-    val calibrated: Boolean,
-    val measurements: Map<String, Double>,
-    val baseline: Map<String, Double>,
-    val deltas: Map<String, Double>,
-    val scores: Map<String, Double>,
+    val source: String,
+    val region: MusicRegion = MusicRegion.PAKISTANI,
+    val frameCount: Int = 0,
+    val calibrated: Boolean = false,
+    val measurements: Map<String, Double> = emptyMap(),
+    val baseline: Map<String, Double> = emptyMap(),
+    val deltas: Map<String, Double> = emptyMap(),
+    val scores: Map<String, Double> = emptyMap(),
+    val matchedWords: List<String> = emptyList(),
+    val inputText: String? = null,
 )
 
 /** Result wrapper for Python calls so any Chaquopy / JSON error is shown clearly. */
@@ -117,7 +144,21 @@ data class MoodDetectionOutput(
     val debug: DebugSnapshot,
 )
 
+sealed interface TextDetectionOutput {
+    data class Matched(
+        val mood: Mood,
+        val songs: List<Song>,
+        val debug: DebugSnapshot,
+    ) : TextDetectionOutput
+
+    data class NoMatch(
+        val message: String,
+        val debug: DebugSnapshot,
+    ) : TextDetectionOutput
+}
+
 data class SongsOutput(
     val mood: Mood,
+    val region: MusicRegion,
     val songs: List<Song>,
 )

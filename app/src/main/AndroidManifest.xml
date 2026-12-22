@@ -3,10 +3,22 @@
 
     <!-- Camera access for on-device ML Kit mood scanning -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Microphone access for on-device SpeechRecognizer voice mood detection -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <uses-feature
         android:name="android.hardware.camera.any"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
+    <!-- Required on Android 11+ to query installed SpeechRecognizer services -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="true"

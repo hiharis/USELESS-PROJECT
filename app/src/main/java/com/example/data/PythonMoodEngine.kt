@@ -34,14 +34,21 @@ class PythonMoodEngine(private val context: Context) {
     }
 
     /** Sends averaged scan measurements to Python mood.detect() and parses the result. */
-    suspend fun detect(measurements: FaceMeasurements, frameCount: Int): PythonResult<MoodDetectionOutput> =
+    suspend fun detect(
+        measurements: FaceMeasurements,
+        frameCount: Int,
+        region: MusicRegion,
+    ): PythonResult<MoodDetectionOutput> =
         withContext(Dispatchers.IO) {
             runPython("Mood detection failed") {
-                val raw = moodModule().callAttr("detect", measurements.toJsonString()).toString()
+                val raw = moodModule().callAttr("detect", measurements.toJsonString(), region.apiKey).toString()
                 val json = JSONObject(raw)
                 val mood = Mood.fromKey(json.getString("mood"))
+                val resolvedRegion = MusicRegion.fromKey(json.optString("region", region.apiKey))
                 val songs = parseSongs(json.getJSONArray("songs"))
                 val debug = DebugSnapshot(
+                    source = "camera",
+                    region = resolvedRegion,
                     frameCount = frameCount,
                     calibrated = json.optBoolean("calibrated", false),
                     measurements = parseDoubleMap(json.getJSONObject("measurements")),
@@ -53,13 +60,50 @@ class PythonMoodEngine(private val context: Context) {
             }
         }
 
-    /** Fetches the 5 songs for a mood directly from Python mood.get_songs(). */
-    suspend fun getSongs(mood: Mood): PythonResult<SongsOutput> = withContext(Dispatchers.IO) {
+    /** Calls Python mood.detect_text(text, region) for both Voice and Text tabs. */
+    suspend fun detectText(
+        text: String,
+        sourceLabel: String,
+        region: MusicRegion,
+    ): PythonResult<TextDetectionOutput> =
+        withContext(Dispatchers.IO) {
+            runPython("Text mood detection failed") {
+                val raw = moodModule().callAttr("detect_text", text, region.apiKey).toString()
+                val json = JSONObject(raw)
+                val resolvedRegion = MusicRegion.fromKey(json.optString("region", region.apiKey))
+                val debug = DebugSnapshot(
+                    source = sourceLabel,
+                    region = resolvedRegion,
+                    scores = parseDoubleMap(json.optJSONObject("scores") ?: JSONObject()),
+                    matchedWords = parseStringList(json.optJSONArray("matched_words")),
+                    inputText = json.optString("text", text),
+                )
+                if (json.optBoolean("matched", false)) {
+                    TextDetectionOutput.Matched(
+                        mood = Mood.fromKey(json.getString("mood")),
+                        songs = parseSongs(json.getJSONArray("songs")),
+                        debug = debug,
+                    )
+                } else {
+                    TextDetectionOutput.NoMatch(
+                        message = json.optString(
+                            "message",
+                            "I couldn't recognize a mood. Try words like happy, sad, angry, or calm."
+                        ),
+                        debug = debug,
+                    )
+                }
+            }
+        }
+
+    /** Fetches the 5 songs for a mood and region directly from Python mood.get_songs(). */
+    suspend fun getSongs(mood: Mood, region: MusicRegion): PythonResult<SongsOutput> = withContext(Dispatchers.IO) {
         runPython("Could not load songs from Python") {
-            val raw = moodModule().callAttr("get_songs", mood.apiKey).toString()
+            val raw = moodModule().callAttr("get_songs", mood.apiKey, region.apiKey).toString()
             val json = JSONObject(raw)
             SongsOutput(
                 mood = Mood.fromKey(json.getString("mood")),
+                region = MusicRegion.fromKey(json.optString("region", region.apiKey)),
                 songs = parseSongs(json.getJSONArray("songs")),
             )
         }
@@ -93,6 +137,13 @@ class PythonMoodEngine(private val context: Context) {
         while (keys.hasNext()) {
             val key = keys.next()
             put(key, obj.optDouble(key, 0.0))
+        }
+    }
+
+    private fun parseStringList(array: JSONArray?): List<String> = buildList {
+        if (array == null) return@buildList
+        for (i in 0 until array.length()) {
+            add(array.optString(i))
         }
     }
 }

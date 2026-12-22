@@ -2,6 +2,8 @@
     <string name="app_name">MoodTunes</string>
     <string name="mood_prompt_before_scan">Tap the button to detect your mood</string>
     <string name="mood_prompt_calibrate">First, capture a relaxed neutral face</string>
+    <string name="mood_prompt_voice">Tap the mic and say how you feel</string>
+    <string name="mood_prompt_text">Type how you feel to find matching songs</string>
     <string name="calibrate_neutral">Calibrate</string>
     <string name="recalibrate">Recalibrate</string>
     <string name="scan_my_mood">Scan my mood</string>
@@ -14,11 +16,34 @@
     <string name="camera_face_locked">Face detected · %1$d frames</string>
     <string name="play_song_content_desc">Play on YouTube</string>
     <string name="songs_heading">Recommended Songs</string>
-    <string name="empty_songs_hint">Calibrate and scan your face, or tap a mood chip.</string>
+    <string name="more_on_youtube">More on YouTube</string>
+    <string name="empty_songs_hint">Pick an input tab above or tap a mood chip.</string>
     <string name="debug_label">Debug</string>
     <string name="debug_heading">Python Engine Debug</string>
     <string name="calibrated_notice">Neutral face calibrated. Ready to scan!</string>
     <string name="no_face_found">No face detected. Face the camera in good light and try again.</string>
+
+    <!-- Input selector tabs -->
+    <string name="tab_camera">Camera</string>
+    <string name="tab_voice">Voice</string>
+    <string name="tab_text">Text</string>
+
+    <!-- Text input -->
+    <string name="text_input_label">How are you feeling?</string>
+    <string name="text_input_placeholder">e.g. I am feeling happy today</string>
+    <string name="find_my_songs">Find my songs</string>
+    <string name="text_empty_error">Please type a few words about how you feel.</string>
+
+    <!-- Voice input -->
+    <string name="voice_tap_to_speak">Tap to speak</string>
+    <string name="voice_listening">Listening… tap to stop</string>
+    <string name="voice_heard_label">You said</string>
+    <string name="voice_on_device_badge">On-device English</string>
+    <string name="voice_permission_denied">Microphone permission denied. Allow mic access or switch to the Text tab.</string>
+    <string name="voice_unavailable">Speech recognition is not available on this phone. Switch to the Text tab instead.</string>
+    <string name="voice_no_speech">No speech detected. Try speaking again or switch to the Text tab.</string>
+    <string name="voice_error_generic">Voice recognition error (%1$s). Try again or switch to the Text tab.</string>
+    <string name="switch_to_text">Use Text</string>
 
     <!-- Mood chips -->
     <string name="mood_happy">Happy</string>
